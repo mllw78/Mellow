@@ -42,6 +42,14 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --prefix showcase
 
+      - name: Check the frontend
+        run: npm --prefix showcase run check
+
+      - name: Test the frontend
+        run: |
+          cd showcase
+          node --test tests/*.mjs
+
       - name: Check workflow configuration
         run: |
           node --test tests/agent-workflow.test.mjs showcase/tauri/tests/build-dev.test.mjs
