@@ -9,9 +9,6 @@ on:
 permissions:
   contents: write
 
-env:
-  CARGO_BUILD_JOBS: '1'
-
 jobs:
   release:
     runs-on: windows-latest
@@ -105,11 +102,11 @@ jobs:
         shell: bash
         run: |
           target=x86_64-pc-windows-msvc
-          cargo build --release --locked -p mellow-voice --target "$target" -j 1
-          cargo build --release --locked -p mellow-ui-host --target "$target" -j 1
-          cargo build --release --locked -p mellow-code --bin mellow-code-host --target "$target" -j 1
-          cargo build --release --locked -p mellow-sandbox-win --bin mellow-sandbox-run --target "$target" -j 1
-          cargo build --release --locked -p mellow-pdf-helper --target "$target" -j 1
+          cargo build --release --locked -p mellow-voice --target "$target"
+          cargo build --release --locked -p mellow-ui-host --target "$target"
+          cargo build --release --locked -p mellow-code --bin mellow-code-host --target "$target"
+          cargo build --release --locked -p mellow-sandbox-win --bin mellow-sandbox-run --target "$target"
+          cargo build --release --locked -p mellow-pdf-helper --target "$target"
           mkdir -p showcase/tauri/src-tauri/binaries
           cp "target/$target/release/mellow-voice.exe" "showcase/tauri/src-tauri/binaries/mellow-voice-$target.exe"
           cp "target/$target/release/mellow-ui-host.exe" "showcase/tauri/src-tauri/binaries/mellow-ui-host-$target.exe"
