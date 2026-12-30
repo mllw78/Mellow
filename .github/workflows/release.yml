@@ -1,0 +1,135 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_BUILD_JOBS: '1'
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: showcase/package-lock.json
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: '. -> target'
+
+      - name: Check version files match
+        shell: bash
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+          const conf = JSON.parse(fs.readFileSync('showcase/tauri/src-tauri/tauri.conf.json', 'utf8')).version;
+          const lock = JSON.parse(fs.readFileSync('showcase/package-lock.json', 'utf8'));
+          const versions = {
+            'showcase/package.json': JSON.parse(fs.readFileSync('showcase/package.json', 'utf8')).version,
+            'showcase/package-lock.json': lock.version,
+            'showcase/package-lock.json packages[]': lock.packages?.['']?.version,
+            'Cargo.toml': /\[workspace\.package\][\s\S]*?version\s*=\s*"([^"]+)"/.exec(fs.readFileSync('Cargo.toml', 'utf8'))?.[1],
+            'showcase/tauri/src-tauri/Cargo.toml': /^version\s*=\s*"([^"]+)"/m.exec(fs.readFileSync('showcase/tauri/src-tauri/Cargo.toml', 'utf8'))?.[1],
+          };
+          for (const [file, version] of Object.entries(versions)) {
+            if (version !== conf) {
+              console.error(`::error::${file} version ${version} does not match ${conf}`);
+              process.exit(1);
+            }
+          }
+          if (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME !== `v${conf}`) {
+            console.error(`::error::tag ${process.env.GITHUB_REF_NAME} does not match v${conf}`);
+            process.exit(1);
+          }
+          console.log(`release version ${conf}`);
+          NODE
+
+      - name: Read release notes
+        if: github.ref_type == 'tag'
+        id: notes
+        shell: bash
+        run: |
+          # actions/checkout@v7 can overwrite an annotated tag ref with a lightweight ref
+          # pointing at the commit. Fetch the tag object again before reading its message.
+          git fetch --force origin "+refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          if [ "$(git cat-file -t "refs/tags/$GITHUB_REF_NAME")" != "tag" ]; then
+            echo "::error::tag $GITHUB_REF_NAME must be annotated with the user-facing changelog. Use git tag -a."
+            exit 1
+          fi
+          body=$(git for-each-ref "refs/tags/$GITHUB_REF_NAME" --format='%(contents)')
+          if [ -z "$(printf '%s' "$body" | tr -d '[:space:]')" ]; then
+            echo "::error::tag $GITHUB_REF_NAME has no release notes. Use git tag -a with a user-facing changelog."
+            exit 1
+          fi
+          delimiter="MELLOW_RELEASE_NOTES_${RANDOM}${RANDOM}"
+          echo "body<<$delimiter" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$body" >> "$GITHUB_OUTPUT"
+          echo "$delimiter" >> "$GITHUB_OUTPUT"
+
+      - name: Install frontend dependencies
+        run: npm ci --prefix showcase
+
+      - name: Build the frontend
+        shell: bash
+        run: npm --prefix showcase run build
+
+      - name: Lint the workspace
+        shell: bash
+        env:
+          TAURI_CONFIG: '{"bundle":{"externalBin":[]}}'
+        run: |
+          cargo clippy --workspace --all-targets --exclude agent-desktop-windows --message-format=short
+          cargo clippy -p agent-desktop-windows --lib --examples --message-format=short
+
+      - name: Build sidecar binaries
+        shell: bash
+        run: |
+          target=x86_64-pc-windows-msvc
+          cargo build --release --locked -p mellow-voice --target "$target" -j 1
+          cargo build --release --locked -p mellow-ui-host --target "$target" -j 1
+          cargo build --release --locked -p mellow-code --bin mellow-code-host --target "$target" -j 1
+          cargo build --release --locked -p mellow-sandbox-win --bin mellow-sandbox-run --target "$target" -j 1
+          cargo build --release --locked -p mellow-pdf-helper --target "$target" -j 1
+          mkdir -p showcase/tauri/src-tauri/binaries
+          cp "target/$target/release/mellow-voice.exe" "showcase/tauri/src-tauri/binaries/mellow-voice-$target.exe"
+          cp "target/$target/release/mellow-ui-host.exe" "showcase/tauri/src-tauri/binaries/mellow-ui-host-$target.exe"
+          cp "target/$target/release/mellow-code-host.exe" "showcase/tauri/src-tauri/binaries/mellow-code-host-$target.exe"
+          cp "target/$target/release/mellow-sandbox-run.exe" "showcase/tauri/src-tauri/binaries/mellow-sandbox-run-$target.exe"
+          cp "target/$target/release/mellow-pdf-helper.exe" "showcase/tauri/src-tauri/binaries/mellow-pdf-helper-$target.exe"
+
+      - name: Build and publish the release
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: showcase/tauri
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
+          releaseName: Mellow v__VERSION__
+          releaseBody: ${{ steps.notes.outputs.body }}
+          releaseDraft: false
+          prerelease: false
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true
+          args: --bundles nsis
