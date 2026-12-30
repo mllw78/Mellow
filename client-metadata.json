@@ -11,5 +11,16 @@
     "code"
   ],
   "token_endpoint_auth_method": "none",
-  "redirect_uris": []
+  "redirect_uris": [
+    "http://127.0.0.1:27900",
+    "http://localhost:27900",
+    "http://127.0.0.1:27901",
+    "http://localhost:27901",
+    "http://127.0.0.1:27902",
+    "http://localhost:27902",
+    "http://127.0.0.1:27903",
+    "http://localhost:27903",
+    "http://127.0.0.1:27904",
+    "http://localhost:27904"
+  ]
 }
